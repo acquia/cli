@@ -20,6 +20,7 @@ use Prophecy\Argument;
 use Prophecy\Prophecy\ObjectProphecy;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Filesystem\Path;
 
 /**
  * @property \Acquia\Cli\Command\Pull\PullDatabaseCommand $command
@@ -107,6 +108,53 @@ class PullDatabaseCommandTest extends PullCommandTestBase
         $this->expectExceptionMessage('Unable to apply database updates via Drush. error');
         (new \ReflectionMethod($this->command, 'runDrushDatabaseUpdates'))
             ->invoke($this->command, fn() => null, new Checklist($this->output));
+    }
+
+    public function testRunDrushCacheRebuildFails(): void
+    {
+        $localMachineHelper = $this->mockLocalMachineHelper();
+        (new \ReflectionProperty($this->command, 'drushHasActiveDatabaseConnection'))->setValue($this->command, true);
+        (new \ReflectionProperty($this->command, 'dir'))->setValue($this->command, $this->projectDir);
+        $this->mockExecuteDrushCacheRebuild($localMachineHelper, $this->mockProcess(false));
+
+        $this->expectException(AcquiaCliException::class);
+        $this->expectExceptionMessage('Unable to rebuild Drupal caches via Drush. error');
+        (new \ReflectionMethod($this->command, 'runDrushCacheClear'))
+            ->invoke($this->command, fn() => null, new Checklist($this->output));
+    }
+
+    public function testRunDrushCacheRebuildViaCoreCli(): void
+    {
+        // On Drupal 11.4+, the core `dr` CLI exists and must be invoked at
+        // its real location (read from composer.json's scaffold web-root),
+        // not via the vendor/bin/dr proxy, whose path is frozen at composer
+        // install time and breaks when a project renames its web root.
+        $localMachineHelper = $this->mockLocalMachineHelper();
+        (new \ReflectionProperty($this->command, 'drushHasActiveDatabaseConnection'))->setValue($this->command, true);
+        (new \ReflectionProperty($this->command, 'dir'))->setValue($this->command, $this->projectDir);
+        file_put_contents(Path::join($this->projectDir, 'composer.json'), json_encode([
+            'extra' => ['drupal-scaffold' => ['locations' => ['web-root' => 'web/']]],
+        ]));
+        $drPath = Path::join($this->projectDir, 'web/core/scripts/dr');
+        mkdir(dirname($drPath), 0777, true);
+        touch($drPath);
+        $localMachineHelper
+            ->execute([
+                'php',
+                $drPath,
+                'cache:rebuild',
+                '--no-interaction',
+                '--verbose',
+            ], Argument::type('callable'), $this->projectDir, false)
+            ->willReturn($this->mockProcess()->reveal())
+            ->shouldBeCalled();
+
+        (new \ReflectionMethod($this->command, 'runDrushCacheClear'))
+            ->invoke($this->command, fn() => null, new Checklist($this->output));
+
+        // Prophecy verifies the `php <web-root>/core/scripts/dr` invocation
+        // via shouldBeCalled() on the mocked execute() above.
+        $this->addToAssertionCount(1);
     }
 
     public function testRunDrushDatabaseUpdatesNoDbConnection(): void
