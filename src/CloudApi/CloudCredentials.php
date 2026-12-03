@@ -75,7 +75,7 @@ class CloudCredentials implements ApiCredentialsInterface
         $acliKey = $this->getCloudKey();
         if ($this->datastoreCloud->get('keys')) {
             $keys = $this->datastoreCloud->get('keys');
-            if (is_array($keys) && array_key_exists($acliKey, $keys)) {
+            if ($acliKey !== null && is_array($keys) && array_key_exists($acliKey, $keys)) {
                 return $this->datastoreCloud->get('keys')[$acliKey]['secret'];
             }
         }
