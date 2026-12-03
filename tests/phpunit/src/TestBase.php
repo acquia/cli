@@ -1315,6 +1315,9 @@ abstract class TestBase extends TestCase
             ->willReturn($this->clientProphecy->reveal());
         $this->clientServiceProphecy->isMachineAuthenticated()
             ->willReturn(true);
+        $this->clientServiceProphecy->isDeviceSessionExpired()
+            ->willReturn(false);
+        $this->clientServiceProphecy->refreshConnector();
     }
 
     protected function createDataStores(): void

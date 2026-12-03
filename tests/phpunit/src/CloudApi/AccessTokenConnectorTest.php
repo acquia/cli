@@ -313,6 +313,51 @@ class AccessTokenConnectorTest extends TestBase
         }
     }
 
+    public function testHasEndedDeviceSessionWhenTheSessionEnded(): void
+    {
+        $refresherProphecy = $this->prophet->prophesize(DeviceTokenRefresher::class);
+        $refresherProphecy->getValidAccessToken()->willReturn(DeviceTokenRefreshResult::sessionEnded());
+        $connector = new AccessTokenConnector([
+            'access_token' => 'stale-token',
+            'key' => null,
+            'secret' => null,
+        ], null, null, $refresherProphecy->reveal());
+
+        $this->assertTrue($connector->hasEndedDeviceSession());
+    }
+
+    public function testHasEndedDeviceSessionIsFalseForALiveOrUnreachableSession(): void
+    {
+        $refresherProphecy = $this->prophet->prophesize(DeviceTokenRefresher::class);
+        $refresherProphecy->getValidAccessToken()->willReturn(
+            DeviceTokenRefreshResult::token('fresh'),
+            DeviceTokenRefreshResult::serverUnreachable(),
+        );
+        $connector = new AccessTokenConnector([
+            'access_token' => 'stale-token',
+            'key' => null,
+            'secret' => null,
+        ], null, null, $refresherProphecy->reveal());
+
+        $this->assertFalse($connector->hasEndedDeviceSession());
+        $this->assertFalse($connector->hasEndedDeviceSession());
+    }
+
+    public function testHasEndedDeviceSessionIgnoresTheRefresherWhenATokenFileIsSet(): void
+    {
+        putenv('ACLI_ACCESS_TOKEN_FILE=/does/not/matter');
+        $refresherProphecy = $this->prophet->prophesize(DeviceTokenRefresher::class);
+        $refresherProphecy->getValidAccessToken()->shouldNotBeCalled();
+        $connector = new AccessTokenConnector([
+            'access_token' => 'stale-token',
+            'key' => null,
+            'secret' => null,
+        ], null, null, $refresherProphecy->reveal());
+
+        $this->assertFalse($connector->hasEndedDeviceSession());
+        $this->prophet->checkPredictions();
+    }
+
     public function testIdeHeader(): void
     {
         self::setAccessTokenEnvVars();

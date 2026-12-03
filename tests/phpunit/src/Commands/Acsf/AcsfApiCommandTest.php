@@ -210,6 +210,8 @@ class AcsfApiCommandTest extends AcsfCommandTestBase
             ->willReturn($this->clientProphecy->reveal());
         $this->clientServiceProphecy->isMachineAuthenticated()
             ->willReturn(true);
+        $this->clientServiceProphecy->isDeviceSessionExpired()
+            ->willReturn(false);
     }
 
     protected function getCommandFactory(): CommandFactoryInterface

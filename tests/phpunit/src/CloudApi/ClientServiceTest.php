@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace Acquia\Cli\Tests\CloudApi;
 
+use Acquia\Cli\CloudApi\AccessTokenConnector;
 use Acquia\Cli\CloudApi\ClientService;
 use Acquia\Cli\CloudApi\CloudCredentials;
 use Acquia\Cli\CloudApi\ConnectorFactory;
+use Acquia\Cli\CloudApi\DeviceTokenRefresher;
+use Acquia\Cli\CloudApi\DeviceTokenRefreshResult;
+use Acquia\Cli\CloudApi\PathRewriteConnector;
 use Acquia\Cli\CloudApi\V3ClientService;
 use Acquia\Cli\DataStore\CloudDataStore;
 use Acquia\Cli\Helpers\DataStoreContract;
@@ -15,6 +19,7 @@ use Acquia\Cli\Tests\TestBase;
 use GuzzleHttp\Psr7\Request;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionProperty;
 
 class ClientServiceTest extends TestBase
 {
@@ -187,6 +192,54 @@ class ClientServiceTest extends TestBase
         $this->assertTrue($clientService->isMachineAuthenticated());
         $this->assertTrue($clientService->overrideWasCalled);
         self::unsetEnvVars($envVars);
+    }
+
+    public function testIsDeviceSessionExpiredUnwrapsThePathRewriteConnector(): void
+    {
+        $refresherProphecy = $this->prophet->prophesize(DeviceTokenRefresher::class);
+        $refresherProphecy->getValidAccessToken()->willReturn(DeviceTokenRefreshResult::sessionEnded());
+        $connector = new AccessTokenConnector([
+            'access_token' => 'stale-token',
+            'key' => null,
+            'secret' => null,
+        ], null, null, $refresherProphecy->reveal());
+        $cloudDatastore = $this->prophet->prophesize(CloudDataStore::class);
+        $clientService = new ClientService(new ConnectorFactory([
+            'accessToken' => null,
+            'key' => null,
+            'secret' => null,
+        ]), $this->application, new CloudCredentials($cloudDatastore->reveal()));
+
+        $this->assertFalse($clientService->isDeviceSessionExpired());
+
+        $clientService->setConnector($connector);
+        $this->assertTrue($clientService->isDeviceSessionExpired());
+
+        $clientService->setConnector(new PathRewriteConnector($connector));
+        $this->assertTrue($clientService->isDeviceSessionExpired());
+    }
+
+    public function testRefreshConnectorPicksUpANewDeviceSession(): void
+    {
+        $credentials = $this->prophet->prophesize(CloudCredentials::class);
+        $credentials->getCloudKey()->willReturn(null);
+        $credentials->getCloudSecret()->willReturn(null);
+        $credentials->getCloudAccessToken()->willReturn(null);
+        $credentials->getCloudDeviceAccessToken()->willReturn(null);
+        $clientService = new ClientService(new ConnectorFactory([
+            'accessToken' => null,
+            'key' => null,
+            'secret' => null,
+        ]), $this->application, $credentials->reveal());
+        $this->assertFalse($clientService->isMachineAuthenticated());
+
+        $credentials->getCloudDeviceAccessToken()->willReturn('new-device-token');
+        $clientService->refreshConnector();
+
+        $this->assertTrue($clientService->isMachineAuthenticated());
+        $connector = (new ReflectionProperty(ClientService::class, 'connector'))->getValue($clientService);
+        $this->assertInstanceOf(AccessTokenConnector::class, $connector);
+        $this->assertSame('new-device-token', $connector->getAccessToken()->getToken());
     }
 
     public function testV3ClientServiceConstructs(): void

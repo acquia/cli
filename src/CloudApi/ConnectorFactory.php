@@ -37,6 +37,13 @@ class ConnectorFactory implements ConnectorFactoryInterface
         return $connector;
     }
 
+    public function withDeviceAccessToken(string $deviceAccessToken): static
+    {
+        $factory = clone $this;
+        $factory->config['deviceAccessToken'] = $deviceAccessToken;
+        return $factory;
+    }
+
     private function buildConnector(): ConnectorInterface
     {
         // A defined key & secret takes priority.
