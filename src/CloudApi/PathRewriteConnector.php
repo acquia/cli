@@ -31,6 +31,11 @@ final class PathRewriteConnector implements ConnectorInterface
         $this->inner = $inner;
     }
 
+    public function getInnerConnector(): ConnectorInterface
+    {
+        return $this->inner;
+    }
+
     /**
      * Creates a PSR-7 request, rewriting the path if it matches a rewrite rule.
      *

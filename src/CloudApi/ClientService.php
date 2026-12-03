@@ -88,6 +88,31 @@ class ClientService
         return $this->machineIsAuthenticated;
     }
 
+    /**
+     * Picks up credentials stored since this service was built, e.g. by a
+     * nested auth:login.
+     */
+    public function refreshConnector(): void
+    {
+        $this->machineIsAuthenticated = null;
+        $deviceAccessToken = $this->credentials->getCloudDeviceAccessToken();
+        if ($deviceAccessToken !== null && $this->connectorFactory instanceof ConnectorFactory) {
+            $this->connectorFactory = $this->connectorFactory->withDeviceAccessToken($deviceAccessToken);
+            $this->setConnector($this->connectorFactory->createConnector());
+        }
+    }
+
+    /**
+     * Whether requests would fail because the device code session has ended.
+     */
+    public function isDeviceSessionExpired(): bool
+    {
+        $connector = $this->connector instanceof PathRewriteConnector
+            ? $this->connector->getInnerConnector()
+            : $this->connector;
+        return $connector instanceof AccessTokenConnector && $connector->hasEndedDeviceSession();
+    }
+
     protected function checkAuthentication(): bool
     {
         return (

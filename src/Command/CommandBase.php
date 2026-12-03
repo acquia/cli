@@ -71,9 +71,11 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Helper\FormatterHelper;
 use Symfony\Component\Console\Helper\ProgressBar;
 use Symfony\Component\Console\Helper\Table;
+use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Input\StreamableInputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Question\ChoiceQuestion;
 use Symfony\Component\Console\Question\ConfirmationQuestion;
@@ -2444,11 +2446,70 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
      */
     protected function checkAuthentication(): void
     {
-        if ((new ReflectionClass(static::class))->getAttributes(RequireAuth::class) && !$this->cloudApiClientService->isMachineAuthenticated()) {
+        if (!(new ReflectionClass(static::class))->getAttributes(RequireAuth::class)) {
+            return;
+        }
+        if (!$this->cloudApiClientService->isMachineAuthenticated()) {
             if ($this->cloudApiClientService instanceof AcsfClientService) {
                 throw new AcquiaCliException('This machine is not yet authenticated with Site Factory.');
             }
-            throw new AcquiaCliException('This machine is not yet authenticated with the Cloud Platform.');
+            $this->authenticate();
+        }
+        if ($this->input->isInteractive() && $this->cloudApiClientService->isDeviceSessionExpired()) {
+            $this->reAuthenticateDeviceSession();
+        }
+    }
+
+    /**
+     * Offers to run auth:login so the command can proceed instead of failing.
+     *
+     * @throws \Acquia\Cli\Exception\AcquiaCliException
+     */
+    private function authenticate(): void
+    {
+        $notAuthenticated = 'This machine is not yet authenticated with the Cloud Platform.';
+        if (!$this->input->isInteractive()) {
+            throw new AcquiaCliException($notAuthenticated);
+        }
+        $this->output->writeln($notAuthenticated);
+        if (!$this->io->confirm('Would you like to run <options=bold>acli auth:login</> now?')) {
+            throw new AcquiaCliException($notAuthenticated);
+        }
+        if ($this->runAuthLogin(true) !== Command::SUCCESS) {
+            throw new AcquiaCliException('Unable to authenticate with the Cloud Platform.');
+        }
+        $this->cloudApiClientService->refreshConnector();
+        // auth:login can succeed without storing credentials, e.g. when declined.
+        if (!$this->cloudApiClientService->isMachineAuthenticated()) {
+            throw new AcquiaCliException($notAuthenticated);
+        }
+    }
+
+    private function runAuthLogin(bool $interactive): int
+    {
+        $loginInput = new ArrayInput(['command' => 'auth:login']);
+        $loginInput->setInteractive($interactive);
+        if ($this->input instanceof StreamableInputInterface) {
+            $loginInput->setStream($this->input->getStream());
+        }
+        return $this->getApplication()->find('auth:login')->run($loginInput, $this->output);
+    }
+
+    /**
+     * Offers to sign in again so the command can proceed instead of failing.
+     *
+     * @throws \Acquia\Cli\Exception\AcquiaCliException
+     */
+    private function reAuthenticateDeviceSession(): void
+    {
+        $this->output->writeln('Your <options=bold>device code</> session has expired');
+        if (!$this->io->confirm('Sign in again?')) {
+            throw new AcquiaCliException('Device token session expired. Run acli auth:login to re-authenticate.');
+        }
+        // auth:login would otherwise ask again; non-interactively it goes
+        // straight to the device code flow for a stored device session.
+        if ($this->runAuthLogin(false) !== Command::SUCCESS) {
+            throw new AcquiaCliException('Unable to re-authenticate with the Cloud Platform.');
         }
     }
 

@@ -20,6 +20,9 @@ use Acquia\Cli\Tests\Commands\Ide\IdeHelper;
 use Acquia\Cli\Tests\CommandTestBase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Validator\Exception\ValidatorException;
 
 /**
@@ -44,10 +47,144 @@ class CommandBaseTest extends CommandTestBase
         $inputs = [
             // Would you like to share anonymous performance usage and data?
             'n',
+            // Would you like to run acli auth:login now?
+            'n',
         ];
         $this->expectException(AcquiaCliException::class);
         $this->expectExceptionMessage('This machine is not yet authenticated with the Cloud Platform.');
         $this->executeCommand([], $inputs);
+    }
+
+    public function testUnauthenticatedRunsAuthLoginAndProceeds(): void
+    {
+        $this->clientServiceProphecy->isMachineAuthenticated()->willReturn(false, true);
+        $this->clientServiceProphecy->refreshConnector()->shouldBeCalled();
+        $login = $this->registerFakeAuthLogin(Command::SUCCESS);
+        $this->mockRequest('getApplicationIdes', 'a47ac10b-58cc-4372-a567-0e02b2c3d470');
+        $this->createMockAcliConfigFile('a47ac10b-58cc-4372-a567-0e02b2c3d470');
+        $this->createDataStores();
+        $this->command = $this->injectCommand(IdeListCommand::class);
+
+        // Would you like to run acli auth:login now?
+        $this->executeCommand([], ['y']);
+
+        $this->assertTrue($login->ran);
+        $this->assertTrue($login->wasInteractive);
+        $this->assertStringContainsString('This machine is not yet authenticated with the Cloud Platform.', $this->getDisplay());
+        $this->prophet->checkPredictions();
+    }
+
+    public function testUnauthenticatedFailsWhenAuthLoginFails(): void
+    {
+        $this->clientServiceProphecy->isMachineAuthenticated()->willReturn(false);
+        $this->registerFakeAuthLogin(Command::FAILURE);
+
+        $this->expectException(AcquiaCliException::class);
+        $this->expectExceptionMessage('Unable to authenticate with the Cloud Platform.');
+        // Would you like to run acli auth:login now?
+        $this->executeCommand([], ['y']);
+    }
+
+    public function testUnauthenticatedFailsWhenAuthLoginDidNotAuthenticate(): void
+    {
+        $this->clientServiceProphecy->isMachineAuthenticated()->willReturn(false);
+        $this->registerFakeAuthLogin(Command::SUCCESS);
+
+        $this->expectException(AcquiaCliException::class);
+        $this->expectExceptionMessage('This machine is not yet authenticated with the Cloud Platform.');
+        // Would you like to run acli auth:login now?
+        $this->executeCommand([], ['y']);
+    }
+
+    public function testUnauthenticatedDoesNotPromptNonInteractively(): void
+    {
+        $this->clientServiceProphecy->isMachineAuthenticated()->willReturn(false);
+        $login = $this->registerFakeAuthLogin(Command::SUCCESS);
+
+        $this->expectException(AcquiaCliException::class);
+        $this->expectExceptionMessage('This machine is not yet authenticated with the Cloud Platform.');
+        try {
+            $this->executeCommand([], [], OutputInterface::VERBOSITY_VERY_VERBOSE, false);
+        } finally {
+            $this->assertFalse($login->ran);
+        }
+    }
+
+    public function testExpiredDeviceSessionPromptsToSignInAgainAndProceeds(): void
+    {
+        $this->clientServiceProphecy->isDeviceSessionExpired()->willReturn(true);
+        $login = $this->registerFakeAuthLogin(Command::SUCCESS);
+        $this->mockRequest('getApplicationIdes', 'a47ac10b-58cc-4372-a567-0e02b2c3d470');
+        $this->createMockAcliConfigFile('a47ac10b-58cc-4372-a567-0e02b2c3d470');
+        $this->createDataStores();
+        $this->command = $this->injectCommand(IdeListCommand::class);
+
+        // Sign in again?
+        $this->executeCommand([], ['y']);
+
+        $this->assertTrue($login->ran);
+        $this->assertFalse($login->wasInteractive);
+        $this->assertStringContainsString('Your device code session has expired', $this->getDisplay());
+    }
+
+    public function testDecliningToSignInAgainFailsWithTheExpiredSessionMessage(): void
+    {
+        $this->clientServiceProphecy->isDeviceSessionExpired()->willReturn(true);
+        $login = $this->registerFakeAuthLogin(Command::SUCCESS);
+
+        $this->expectException(AcquiaCliException::class);
+        $this->expectExceptionMessage('Device token session expired. Run acli auth:login to re-authenticate.');
+        try {
+            // Sign in again?
+            $this->executeCommand([], ['n']);
+        } finally {
+            $this->assertFalse($login->ran);
+        }
+    }
+
+    public function testAFailedSignInAgainFailsTheCommand(): void
+    {
+        $this->clientServiceProphecy->isDeviceSessionExpired()->willReturn(true);
+        $this->registerFakeAuthLogin(Command::FAILURE);
+
+        $this->expectException(AcquiaCliException::class);
+        $this->expectExceptionMessage('Unable to re-authenticate with the Cloud Platform.');
+        // Sign in again?
+        $this->executeCommand([], ['y']);
+    }
+
+    public function testExpiredDeviceSessionIsNotCheckedNonInteractively(): void
+    {
+        $this->clientServiceProphecy->isDeviceSessionExpired()->shouldNotBeCalled();
+        $this->mockRequest('getApplicationIdes', 'a47ac10b-58cc-4372-a567-0e02b2c3d470');
+        $this->createMockAcliConfigFile('a47ac10b-58cc-4372-a567-0e02b2c3d470');
+        $this->createDataStores();
+        $this->command = $this->injectCommand(IdeListCommand::class);
+
+        $this->executeCommand([], [], OutputInterface::VERBOSITY_VERY_VERBOSE, false);
+        $this->prophet->checkPredictions();
+    }
+
+    private function registerFakeAuthLogin(int $exitCode): Command
+    {
+        $login = new class ($exitCode) extends Command {
+            public bool $ran = false;
+            public ?bool $wasInteractive = null;
+
+            public function __construct(private int $exitCode)
+            {
+                parent::__construct('auth:login');
+            }
+
+            protected function execute(InputInterface $input, OutputInterface $output): int
+            {
+                $this->ran = true;
+                $this->wasInteractive = $input->isInteractive();
+                return $this->exitCode;
+            }
+        };
+        $this->application->add($login);
+        return $login;
     }
 
     public function testCloudAppFromLocalConfig(): void

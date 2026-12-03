@@ -57,6 +57,21 @@ class AccessTokenConnector extends Connector
         );
     }
 
+    /**
+     * Whether this connector relies on a device code session that has ended.
+     *
+     * An unreachable authorization server is not an ended session: the stored
+     * credentials may still be good, so signing in again would be wasted.
+     */
+    public function hasEndedDeviceSession(): bool
+    {
+        if ($this->deviceTokenRefresher === null || getenv('ACLI_ACCESS_TOKEN_FILE')) {
+            return false;
+        }
+        $result = $this->deviceTokenRefresher->getValidAccessToken();
+        return $result->accessToken === null && !$result->serverUnreachable;
+    }
+
     public function setProvider(
         GenericProvider $provider
     ): void {
