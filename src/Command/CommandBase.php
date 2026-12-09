@@ -2075,11 +2075,20 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
     {
         if ($this->getDrushDatabaseConnectionStatus()) {
             $checklist->addItem('Clearing Drupal caches via Drush');
+            $command = ['drush', 'cache:rebuild', '--yes'];
+            // Drush 14 delegates cache:rebuild to Drupal core's `dr` CLI via
+            // the vendor/bin/dr Composer bin proxy. That proxy hardcodes the
+            // web root from install time, so it breaks when a project uses a
+            // non-default web root (e.g. web/ renamed to docroot/). On Drupal
+            // 11.4+, invoke the `dr` script at its real location instead.
+            // Note `dr` has no --yes option (it never prompts).
+            $dr = $this->getDrupalCoreCliPath();
+            if ($dr !== null) {
+                $command = ['php', $dr, 'cache:rebuild'];
+            }
             // @todo Add support for Drush 8.
             $process = $this->localMachineHelper->execute([
-                'drush',
-                'cache:rebuild',
-                '--yes',
+                ...$command,
                 '--no-interaction',
                 '--verbose',
             ], $outputCallback, $this->dir, false);
@@ -2090,6 +2099,24 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
         } else {
             $this->logger->notice('Drush does not have an active database connection. Skipping cache:rebuild');
         }
+    }
+
+    /**
+     * Returns the path to Drupal core's `dr` CLI script, if available.
+     *
+     * The web root is read from the project's composer.json scaffold config
+     * (defaulting to "docroot") rather than trusting the vendor/bin/dr bin
+     * proxy, whose path is frozen at `composer install` time.
+     */
+    private function getDrupalCoreCliPath(): ?string
+    {
+        $composerJsonPath = Path::join($this->dir, 'composer.json');
+        $composerJson = is_file($composerJsonPath)
+            ? json_decode((string) file_get_contents($composerJsonPath), true)
+            : [];
+        $webRoot = $composerJson['extra']['drupal-scaffold']['locations']['web-root'] ?? 'docroot/';
+        $dr = Path::join($this->dir, rtrim((string) $webRoot, '/') . '/core/scripts/dr');
+        return file_exists($dr) ? Path::makeAbsolute($dr, getcwd()) : null;
     }
 
     /**
