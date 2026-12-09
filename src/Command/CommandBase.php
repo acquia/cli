@@ -2111,13 +2111,12 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
     private function getDrupalCoreCliPath(): ?string
     {
         $composerJsonPath = Path::join($this->dir, 'composer.json');
-        if (!file_exists($composerJsonPath)) {
-            return null;
-        }
-        $composerJson = json_decode((string) file_get_contents($composerJsonPath), true);
+        $composerJson = is_file($composerJsonPath)
+            ? json_decode((string) file_get_contents($composerJsonPath), true)
+            : [];
         $webRoot = $composerJson['extra']['drupal-scaffold']['locations']['web-root'] ?? 'docroot/';
         $dr = Path::join($this->dir, rtrim((string) $webRoot, '/') . '/core/scripts/dr');
-        return file_exists($dr) ? $dr : null;
+        return file_exists($dr) ? Path::makeAbsolute($dr, getcwd()) : null;
     }
 
     /**
