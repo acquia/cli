@@ -313,6 +313,61 @@ class AccessTokenConnectorTest extends TestBase
         }
     }
 
+    /**
+     * CLI-1979: inside a Cloud IDE the platform injects ACLI_ACCESS_TOKEN_FILE,
+     * but it must never preempt the device token the user signed in with.
+     */
+    public function testDeviceTokenRefresherPreemptsAccessTokenFileOnRequest(): void
+    {
+        $vfs = vfsStream::setup('root', null, ['token' => 'ide-injected-token']);
+        putenv('ACLI_ACCESS_TOKEN_FILE=' . Path::join($vfs->url(), 'token'));
+
+        $refresherProphecy = $this->prophet->prophesize(DeviceTokenRefresher::class);
+        $refresherProphecy->getValidAccessToken()->willReturn(DeviceTokenRefreshResult::token('fresh-device-token'))->shouldBeCalled();
+
+        $connector = new AccessTokenConnector([
+            'access_token' => 'stale-token',
+            'key' => null,
+            'secret' => null,
+        ], null, null, $refresherProphecy->reveal());
+
+        $mockProvider = $this->prophet->prophesize(GenericProvider::class);
+        $mockProvider->getAuthenticatedRequest('get', ConnectorInterface::BASE_URI . 'api', Argument::that(
+            fn (AccessTokenInterface $t) => $t->getToken() === 'fresh-device-token'
+        ))->willReturn($this->prophet->prophesize(RequestInterface::class)->reveal())->shouldBeCalled();
+        $connector->setProvider($mockProvider->reveal());
+        $request = $connector->createRequest('get', 'api');
+
+        $this->assertInstanceOf(RequestInterface::class, $request);
+        $this->prophet->checkPredictions();
+    }
+
+    /**
+     * With no user credential configured, the env file is the credential of
+     * last resort and must keep working.
+     */
+    public function testAccessTokenFileUsedWhenNoDeviceTokenRefresher(): void
+    {
+        $vfs = vfsStream::setup('root', null, ['token' => 'ambient-ide-token']);
+        putenv('ACLI_ACCESS_TOKEN_FILE=' . Path::join($vfs->url(), 'token'));
+
+        $connector = new AccessTokenConnector([
+            'access_token' => 'stale-token',
+            'key' => null,
+            'secret' => null,
+        ]);
+
+        $mockProvider = $this->prophet->prophesize(GenericProvider::class);
+        $mockProvider->getAuthenticatedRequest('get', ConnectorInterface::BASE_URI . 'api', Argument::that(
+            fn (AccessTokenInterface $t) => $t->getToken() === 'ambient-ide-token'
+        ))->willReturn($this->prophet->prophesize(RequestInterface::class)->reveal())->shouldBeCalled();
+        $connector->setProvider($mockProvider->reveal());
+        $request = $connector->createRequest('get', 'api');
+
+        $this->assertInstanceOf(RequestInterface::class, $request);
+        $this->prophet->checkPredictions();
+    }
+
     public function testIdeHeader(): void
     {
         self::setAccessTokenEnvVars();
