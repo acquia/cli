@@ -33,14 +33,11 @@ class AccessTokenConnector extends Connector
 
     public function createRequest(string $verb, string $path): RequestInterface
     {
-        if ($file = getenv('ACLI_ACCESS_TOKEN_FILE')) {
-            // File token takes priority — skip device token refresh to avoid
-            // burning refresh token rotations for a token nothing uses.
-            if (!file_exists($file)) {
-                throw new AcquiaCliException('Access token file not found at {file}', ['file' => $file]);
-            }
-            $this->accessToken = new AccessToken(['access_token' => trim(file_get_contents($file), "\"\n")]);
-        } elseif ($this->deviceTokenRefresher !== null) {
+        if ($this->deviceTokenRefresher !== null) {
+            // An explicit user credential always wins over an IDE-injected
+            // ACLI_ACCESS_TOKEN_FILE (CLI-1979). The IDE token lacks the
+            // organization:<uuid> scope federated-auth orgs require, so
+            // letting it preempt the device token causes every call to 403.
             $result = $this->deviceTokenRefresher->getValidAccessToken();
             if ($result->accessToken === null) {
                 if ($result->serverUnreachable) {
@@ -49,6 +46,13 @@ class AccessTokenConnector extends Connector
                 throw new AcquiaCliException('Device token session expired. Run acli auth:login to re-authenticate.');
             }
             $this->accessToken = new AccessToken(['access_token' => $result->accessToken]);
+        } elseif ($file = getenv('ACLI_ACCESS_TOKEN_FILE')) {
+            // Ambient platform token, used only when no device-token
+            // refresher is configured.
+            if (!file_exists($file)) {
+                throw new AcquiaCliException('Access token file not found at {file}', ['file' => $file]);
+            }
+            $this->accessToken = new AccessToken(['access_token' => trim(file_get_contents($file), "\"\n")]);
         }
         return $this->provider->getAuthenticatedRequest(
             $verb,
