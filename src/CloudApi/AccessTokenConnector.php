@@ -47,8 +47,8 @@ class AccessTokenConnector extends Connector
             }
             $this->accessToken = new AccessToken(['access_token' => $result->accessToken]);
         } elseif ($file = getenv('ACLI_ACCESS_TOKEN_FILE')) {
-            // Ambient platform token, a credential of last resort used only
-            // when the user has not configured one of their own.
+            // Ambient platform token, used only when no device-token
+            // refresher is configured.
             if (!file_exists($file)) {
                 throw new AcquiaCliException('Access token file not found at {file}', ['file' => $file]);
             }
