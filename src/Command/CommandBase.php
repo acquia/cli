@@ -36,6 +36,7 @@ use AcquiaCloudApi\Endpoints\Organizations;
 use AcquiaCloudApi\Endpoints\SiteInstances;
 use AcquiaCloudApi\Endpoints\Sites;
 use AcquiaCloudApi\Endpoints\Subscriptions;
+use AcquiaCloudApi\Exception\ApiErrorException;
 use AcquiaCloudApi\Response\AccountResponse;
 use AcquiaCloudApi\Response\ApplicationResponse;
 use AcquiaCloudApi\Response\CodebaseEnvironmentResponse;
@@ -695,7 +696,7 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
             $chosenEnvironment->vcs->url = $siteInstance->environment->codebase->vcs_url ?? '';
         } elseif ($input->getArgument('environmentId')) {
             $environmentId = $input->getArgument('environmentId');
-            $chosenEnvironment = $this->getCloudEnvironment($environmentId);
+            $chosenEnvironment = $this->getEnvironmentWithV3Fallback($environmentId);
         } else {
             $chosenEnvironment = $this->determineCodebaseEnvironment($input, $output);
             if (!$chosenEnvironment) {
@@ -1445,6 +1446,29 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
         $environmentResource = new Environments($this->cloudApiClientService->getClient());
 
         return $environmentResource->get($environmentId);
+    }
+
+    /**
+     * Resolve an environment ID via v2, falling back to v3 for MEO UUIDs.
+     *
+     * MEO environment UUIDs are codebase-scoped and unknown to the legacy
+     * /environments/{uuid} endpoint, so remote:* commands need a v3 fallback
+     * to turn the UUID into a usable ssh_url.
+     *
+     * @throws \Acquia\Cli\Exception\AcquiaCliException
+     */
+    protected function getEnvironmentWithV3Fallback(string $environmentId): EnvironmentResponse
+    {
+        try {
+            return $this->getCloudEnvironment($environmentId);
+        } catch (ApiErrorException $v2Exception) {
+            try {
+                $codebaseEnvironment = $this->getCodebaseEnvironment($environmentId);
+            } catch (ApiErrorException) {
+                throw $v2Exception;
+            }
+            return EnvironmentTransformer::transform($codebaseEnvironment);
+        }
     }
     protected function getCodebaseEnvironment(string $environmentId): CodebaseEnvironmentResponse
     {

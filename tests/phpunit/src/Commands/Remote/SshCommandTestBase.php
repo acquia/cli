@@ -22,4 +22,21 @@ abstract class SshCommandTestBase extends CommandTestBase
         $localMachineHelper->useTty()->willReturn(false)->shouldBeCalled();
         return [$process, $localMachineHelper];
     }
+
+    protected static function mockMeoV3EnvironmentResponse(string $uuid): object
+    {
+        return (object) [
+            'code_switch_status' => 'IDLE',
+            'description' => '',
+            'flags' => (object) ['production' => false],
+            'id' => $uuid,
+            'label' => 'MEO Env',
+            'name' => 'env_' . $uuid,
+            'properties' => (object) [],
+            'reference' => 'master',
+            'ssh_url' => 'site.dev@sitedev.ssh.hosted.acquia-sites.com',
+            'status' => 'normal',
+            '_links' => (object) [],
+        ];
+    }
 }
