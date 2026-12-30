@@ -36,6 +36,7 @@ use AcquiaCloudApi\Endpoints\Organizations;
 use AcquiaCloudApi\Endpoints\SiteInstances;
 use AcquiaCloudApi\Endpoints\Sites;
 use AcquiaCloudApi\Endpoints\Subscriptions;
+use AcquiaCloudApi\Exception\ApiErrorException;
 use AcquiaCloudApi\Response\AccountResponse;
 use AcquiaCloudApi\Response\ApplicationResponse;
 use AcquiaCloudApi\Response\CodebaseEnvironmentResponse;
@@ -687,7 +688,7 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
     /**
      * @throws \Acquia\Cli\Exception\AcquiaCliException
      */
-    protected function determineEnvironment(InputInterface $input, OutputInterface $output, bool $allowProduction = false, bool $allowNode = false): array|string|EnvironmentResponse
+    protected function determineEnvironment(InputInterface $input, OutputInterface $output, bool $allowProduction = false, bool $allowNode = false, bool $allowMeoFallback = false): array|string|EnvironmentResponse
     {
         if ($input->hasOption('siteInstanceId') && $input->getOption('siteInstanceId')) {
             $siteInstance = $this->determineSiteInstance($input);
@@ -695,7 +696,13 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
             $chosenEnvironment->vcs->url = $siteInstance->environment->codebase->vcs_url ?? '';
         } elseif ($input->getArgument('environmentId')) {
             $environmentId = $input->getArgument('environmentId');
-            $chosenEnvironment = $this->getCloudEnvironment($environmentId);
+            // Only remote:* commands need the v3 fallback for MEO UUIDs; they
+            // just need an ssh_url. Other commands (e.g. pull:code) rely on
+            // fields the v3 transform cannot populate, so they keep the v2
+            // lookup and its clear error for unknown UUIDs.
+            $chosenEnvironment = $allowMeoFallback
+                ? $this->getEnvironmentWithV3Fallback($environmentId)
+                : $this->getCloudEnvironment($environmentId);
         } else {
             $chosenEnvironment = $this->determineCodebaseEnvironment($input, $output);
             if (!$chosenEnvironment) {
@@ -1445,6 +1452,36 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
         $environmentResource = new Environments($this->cloudApiClientService->getClient());
 
         return $environmentResource->get($environmentId);
+    }
+
+    /**
+     * Resolve an environment ID via v2, falling back to v3 for MEO UUIDs.
+     *
+     * MEO environment UUIDs are codebase-scoped and unknown to the legacy
+     * /environments/{uuid} endpoint, so remote:* commands need a v3 fallback
+     * to turn the UUID into a usable ssh_url.
+     *
+     * @throws \Acquia\Cli\Exception\AcquiaCliException
+     */
+    protected function getEnvironmentWithV3Fallback(string $environmentId): EnvironmentResponse
+    {
+        try {
+            return $this->getCloudEnvironment($environmentId);
+        } catch (ApiErrorException $v2Exception) {
+            try {
+                $codebaseEnvironment = $this->getCodebaseEnvironment($environmentId);
+            } catch (ApiErrorException $v3Exception) {
+                // The v2 "not a valid environment ID" message is only more
+                // helpful when v3 agrees the environment does not exist. A v3
+                // auth/permission failure is the actionable cause, so surface
+                // it rather than masking it with the misleading v2 message.
+                if (($v3Exception->getResponseBody()->error ?? null) === 'not_found') {
+                    throw $v2Exception;
+                }
+                throw $v3Exception;
+            }
+            return EnvironmentTransformer::transform($codebaseEnvironment);
+        }
     }
     protected function getCodebaseEnvironment(string $environmentId): CodebaseEnvironmentResponse
     {

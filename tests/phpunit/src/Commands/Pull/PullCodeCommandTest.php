@@ -8,6 +8,7 @@ use Acquia\Cli\Command\CommandBase;
 use Acquia\Cli\Command\Ide\IdePhpVersionCommand;
 use Acquia\Cli\Command\Pull\PullCodeCommand;
 use Acquia\Cli\Tests\Commands\Ide\IdeHelper;
+use AcquiaCloudApi\Exception\ApiErrorException;
 use GuzzleHttp\Client;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Prophecy\Argument;
@@ -316,6 +317,26 @@ class PullCodeCommandTest extends PullCommandTestBase
         } else {
             $this->assertStringContainsString($message, $output);
         }
+    }
+
+    public function testMeoUuidDoesNotFallBackToV3(): void
+    {
+        // The v3 MEO fallback is scoped to remote:* commands. pull:code must
+        // keep the v2 lookup so an unknown UUID fails clearly instead of
+        // attempting a clone with an empty repository URL.
+        $uuid = '3e8ecbec-ea7c-4260-8414-ef2938c859bc';
+        $this->clientProphecy->request('get', "/environments/$uuid")
+            ->willThrow(new ApiErrorException(
+                (object) ['error' => 'not_found', 'message' => 'The ID is not a valid environment ID']
+            ))
+            ->shouldBeCalled();
+        // The v3 endpoint must never be consulted for a non-remote command.
+        $this->clientProphecy->request('get', "/v3/environments/$uuid")
+            ->shouldNotBeCalled();
+
+        $this->expectException(ApiErrorException::class);
+        $this->expectExceptionMessage('The ID is not a valid environment ID');
+        $this->executeCommand(['environmentId' => $uuid]);
     }
 
     protected function mockExecuteGitClone(

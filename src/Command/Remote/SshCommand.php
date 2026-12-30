@@ -30,7 +30,7 @@ final class SshCommand extends SshBaseCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): ?int
     {
-        $environment = $this->determineEnvironment($input, $output, true);
+        $environment = $this->determineEnvironment($input, $output, true, false, true);
         $alias = self::getEnvironmentAlias($environment);
         if (!isset($environment->sshUrl)) {
             throw new AcquiaCliException('Cannot determine environment SSH URL. Check that you have SSH permissions on this environment.');
