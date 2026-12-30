@@ -143,4 +143,26 @@ class SshCommandTest extends SshCommandTestBase
 
         $this->getDisplay();
     }
+
+    public function testRemoteSshCommandWithMeoV3EnvForbidden(): void
+    {
+        $uuid = '3e8ecbec-ea7c-4260-8414-ef2938c859bc';
+        // v2 /environments/{uuid} rejects codebase-scoped MEO UUIDs.
+        $this->clientProphecy->request('get', "/environments/$uuid")
+            ->willThrow(new ApiErrorException(
+                (object) ['error' => 'not_found', 'message' => 'The ID is not a valid environment ID']
+            ))
+            ->shouldBeCalled();
+        // v3 returns a permission error, which must surface instead of being
+        // masked by the misleading v2 "not a valid environment ID" message.
+        $this->clientProphecy->request('get', "/v3/environments/$uuid")
+            ->willThrow(new ApiErrorException(
+                (object) ['code' => 403, 'error' => 'forbidden', 'message' => 'Access Denied.']
+            ))
+            ->shouldBeCalled();
+
+        $this->expectException(ApiErrorException::class);
+        $this->expectExceptionMessage('Access Denied.');
+        $this->executeCommand(['environmentId' => $uuid]);
+    }
 }

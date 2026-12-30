@@ -688,7 +688,7 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
     /**
      * @throws \Acquia\Cli\Exception\AcquiaCliException
      */
-    protected function determineEnvironment(InputInterface $input, OutputInterface $output, bool $allowProduction = false, bool $allowNode = false): array|string|EnvironmentResponse
+    protected function determineEnvironment(InputInterface $input, OutputInterface $output, bool $allowProduction = false, bool $allowNode = false, bool $allowMeoFallback = false): array|string|EnvironmentResponse
     {
         if ($input->hasOption('siteInstanceId') && $input->getOption('siteInstanceId')) {
             $siteInstance = $this->determineSiteInstance($input);
@@ -696,7 +696,13 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
             $chosenEnvironment->vcs->url = $siteInstance->environment->codebase->vcs_url ?? '';
         } elseif ($input->getArgument('environmentId')) {
             $environmentId = $input->getArgument('environmentId');
-            $chosenEnvironment = $this->getEnvironmentWithV3Fallback($environmentId);
+            // Only remote:* commands need the v3 fallback for MEO UUIDs; they
+            // just need an ssh_url. Other commands (e.g. pull:code) rely on
+            // fields the v3 transform cannot populate, so they keep the v2
+            // lookup and its clear error for unknown UUIDs.
+            $chosenEnvironment = $allowMeoFallback
+                ? $this->getEnvironmentWithV3Fallback($environmentId)
+                : $this->getCloudEnvironment($environmentId);
         } else {
             $chosenEnvironment = $this->determineCodebaseEnvironment($input, $output);
             if (!$chosenEnvironment) {
@@ -1464,8 +1470,15 @@ abstract class CommandBase extends Command implements LoggerAwareInterface
         } catch (ApiErrorException $v2Exception) {
             try {
                 $codebaseEnvironment = $this->getCodebaseEnvironment($environmentId);
-            } catch (ApiErrorException) {
-                throw $v2Exception;
+            } catch (ApiErrorException $v3Exception) {
+                // The v2 "not a valid environment ID" message is only more
+                // helpful when v3 agrees the environment does not exist. A v3
+                // auth/permission failure is the actionable cause, so surface
+                // it rather than masking it with the misleading v2 message.
+                if (($v3Exception->getResponseBody()->error ?? null) === 'not_found') {
+                    throw $v2Exception;
+                }
+                throw $v3Exception;
             }
             return EnvironmentTransformer::transform($codebaseEnvironment);
         }
